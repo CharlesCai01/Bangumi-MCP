@@ -9,6 +9,7 @@ from pydantic import Field
 
 from bangumi_mcp.bangumi_client import BangumiClient
 from bangumi_mcp.models import User
+from bangumi_mcp.validation import USERNAME_MAX_LENGTH, USERNAME_PATTERN
 
 from . import READ_ONLY, fetch_user
 
@@ -26,7 +27,13 @@ def register(mcp: MCPServer, client: BangumiClient) -> None:
     )
     async def get_user(
         username: Annotated[
-            str | None, Field(description="Bangumi username; omit for the current user")
+            str | None,
+            Field(
+                min_length=1,
+                max_length=USERNAME_MAX_LENGTH,
+                pattern=USERNAME_PATTERN,
+                description="Bangumi username; omit for the current user",
+            ),
         ] = None,
     ) -> User:
         return await fetch_user(client, username)

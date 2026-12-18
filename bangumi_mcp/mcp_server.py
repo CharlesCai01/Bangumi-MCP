@@ -63,7 +63,6 @@ def create_server(client: BangumiClient | None = None) -> MCPServer:
         lifespan=lifespan,
         cache_hints={
             "tools/list": CacheHint(ttl_ms=3_600_000, scope="public"),
-            "resources/read": CacheHint(ttl_ms=300_000, scope="public"),
             "resources/templates/list": CacheHint(ttl_ms=3_600_000, scope="public"),
             "server/discover": CacheHint(ttl_ms=3_600_000, scope="public"),
         },

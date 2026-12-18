@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import os
 
 from bangumi_mcp import __version__
 from bangumi_mcp.mcp_server import sse, stdio, streamableHTTP
@@ -38,6 +39,13 @@ def main() -> None:
         help="Return JSON responses instead of SSE streams over Streamable HTTP",
     )
     args = parser.parse_args()
+
+    if args.mode != "stdio" and os.getenv("BANGUMI_MCP_ALLOW_UNAUTHENTICATED_HTTP") != "1":
+        parser.error(
+            "HTTP/SSE transports have no built-in authentication. Keep stdio, "
+            "or set BANGUMI_MCP_ALLOW_UNAUTHENTICATED_HTTP=1 only for a trusted "
+            "loopback or private-network deployment."
+        )
 
     if args.mode == "stdio":
         asyncio.run(stdio())

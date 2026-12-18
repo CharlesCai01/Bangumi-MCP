@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
 import os
 from typing import Any, Dict, Optional
 
@@ -17,15 +18,18 @@ import httpx
 from dotenv import load_dotenv
 
 from bangumi_mcp import __version__
+from bangumi_mcp.validation import encode_username_path, validate_base_url
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_BASE_URL = "https://api.bgm.tv"
 DEFAULT_TIMEOUT = 20.0
 DEFAULT_RETRIES = 2
+MAX_RETRY_DELAY = 10.0
 
-#: Status codes worth retrying. 429 is retried for every method because the
-#: request was rejected, not processed; 5xx is only retried for safe methods.
+#: Transient status codes are retried only for safe methods. A mutating request
+#: may already have produced an effect before a transport error or a gateway
+#: error, so replaying it automatically is unsafe.
 _RETRY_STATUS = {429, 502, 503, 504}
 _SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
 
@@ -81,13 +85,17 @@ def _parse_json(response: httpx.Response) -> Any:
 
 
 def _retry_delay(response: httpx.Response, attempt: int) -> float:
+    fallback = min(2.0, 0.25 * (2**attempt))
     retry_after = response.headers.get("Retry-After")
     if retry_after:
         try:
-            return max(0.0, float(retry_after))
+            delay = float(retry_after)
         except ValueError:
             pass
-    return min(2.0, 0.25 * (2**attempt))
+        else:
+            if math.isfinite(delay):
+                return min(MAX_RETRY_DELAY, max(0.0, delay))
+    return fallback
 
 
 def _clean_params(params: Optional[Dict[str, Any]]) -> Dict[str, Any]:
@@ -120,9 +128,9 @@ class BangumiClient:
         """
         load_dotenv()
         self.token = token or os.getenv("BANGUMI_API_TOKEN") or None
-        self.base_url = (
+        self.base_url = validate_base_url(
             base_url or os.getenv("BANGUMI_API_BASE_URL") or DEFAULT_BASE_URL
-        ).rstrip("/")
+        )
         self.timeout = timeout
         self.retries = max(0, retries)
 
@@ -197,7 +205,10 @@ class BangumiClient:
                 )
             except httpx.TransportError as exc:
                 last_error = exc
-                if attempt == self.retries:
+                # Only replay requests that cannot have produced a side effect.
+                # Mutating requests can fail after the server already applied
+                # them (for example a timeout while reading the response).
+                if method not in _SAFE_METHODS or attempt == self.retries:
                     break
                 delay = min(2.0, 0.25 * (2**attempt))
                 logger.debug(
@@ -210,8 +221,8 @@ class BangumiClient:
                 await asyncio.sleep(delay)
                 continue
             last_response = response
-            retryable = response.status_code in _RETRY_STATUS and (
-                response.status_code == 429 or method in _SAFE_METHODS
+            retryable = (
+                response.status_code in _RETRY_STATUS and method in _SAFE_METHODS
             )
             if not retryable or attempt == self.retries:
                 break
@@ -233,13 +244,25 @@ class BangumiClient:
                 if last_error
                 else "request failed"
             )
-            return 0, {
-                "title": "Network error",
-                "description": message,
-                "hint": (
+            if method not in _SAFE_METHODS:
+                description = (
+                    f"{message}. The request may have reached Bangumi; verify "
+                    "the account state before retrying."
+                )
+                hint = (
+                    "Do not automatically retry this mutating request. "
+                    f"Endpoint: {method} {url}"
+                )
+            else:
+                description = message
+                hint = (
                     "Check network connectivity or proxy settings, then retry. "
                     f"Endpoint: {method} {url}"
-                ),
+                )
+            return 0, {
+                "title": "Network error",
+                "description": description,
+                "hint": hint,
             }
         if last_response.status_code == 401 and self.token and public:
             # An expired/invalid token must not break public read-only data.
@@ -507,13 +530,13 @@ class BangumiClient:
     # users
     # ------------------------------------------------------------------
     async def get_user_info(self, username: str) -> tuple[int, Any]:
-        return await self._get(f"/v0/users/{username}")
+        return await self._get(f"/v0/users/{encode_username_path(username)}")
 
     async def get_user_avatar(
         self, username: str, params: Dict[str, Any]
     ) -> tuple[int, Any]:
         return await self._get_redirect_url(
-            f"/v0/users/{username}/avatar", params
+            f"/v0/users/{encode_username_path(username)}/avatar", params
         )
 
     async def get_me_info(self) -> tuple[int, Any]:
@@ -527,12 +550,16 @@ class BangumiClient:
     ) -> tuple[int, Any]:
         if not username:
             raise ValueError("username must be provided to get collections")
-        return await self._get(f"/v0/users/{username}/collections", params)
+        return await self._get(
+            f"/v0/users/{encode_username_path(username)}/collections", params
+        )
 
     async def get_user_collection_info(
         self, username: str, subject_id: int
     ) -> tuple[int, Any]:
-        return await self._get(f"/v0/users/{username}/collections/{subject_id}")
+        return await self._get(
+            f"/v0/users/{encode_username_path(username)}/collections/{subject_id}"
+        )
 
     async def post_my_collection(
         self, subject_id: int, params: Optional[Dict[str, Any]] = None
@@ -589,25 +616,29 @@ class BangumiClient:
     ) -> tuple[int, Any]:
         if not username:
             raise ValueError("username must be provided")
-        return await self._get(f"/v0/users/{username}/collections/-/characters")
+        return await self._get(
+            f"/v0/users/{encode_username_path(username)}/collections/-/characters"
+        )
 
     async def get_user_character_collection_info(
         self, username: str, character_id: int
     ) -> tuple[int, Any]:
         return await self._get(
-            f"/v0/users/{username}/collections/-/characters/{character_id}"
+            f"/v0/users/{encode_username_path(username)}/collections/-/characters/{character_id}"
         )
 
     async def get_user_person_collections(self, username: str) -> tuple[int, Any]:
         if not username:
             raise ValueError("username must be provided")
-        return await self._get(f"/v0/users/{username}/collections/-/persons")
+        return await self._get(
+            f"/v0/users/{encode_username_path(username)}/collections/-/persons"
+        )
 
     async def get_user_person_collection_info(
         self, username: str, person_id: int
     ) -> tuple[int, Any]:
         return await self._get(
-            f"/v0/users/{username}/collections/-/persons/{person_id}"
+            f"/v0/users/{encode_username_path(username)}/collections/-/persons/{person_id}"
         )
 
     # ------------------------------------------------------------------

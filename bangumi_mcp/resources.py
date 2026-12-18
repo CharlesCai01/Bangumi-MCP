@@ -11,6 +11,7 @@ from pydantic import Field
 from bangumi_mcp.bangumi_client import BangumiClient
 from bangumi_mcp.models import CalendarOutput, Character, PersonDetail, Subject, User
 from bangumi_mcp.tools import ensure_ok, fetch_user
+from bangumi_mcp.validation import USERNAME_MAX_LENGTH, USERNAME_PATTERN
 
 ANNOTATIONS = types.Annotations(audience=["user", "assistant"], priority=0.6)
 
@@ -80,6 +81,14 @@ def register(mcp: MCPServer, client: BangumiClient) -> None:
         annotations=ANNOTATIONS,
     )
     async def user_resource(
-        username: Annotated[str, Field(description="Bangumi username")],
+        username: Annotated[
+            str,
+            Field(
+                min_length=1,
+                max_length=USERNAME_MAX_LENGTH,
+                pattern=USERNAME_PATTERN,
+                description="Bangumi username",
+            ),
+        ],
     ) -> User:
         return await fetch_user(client, username)

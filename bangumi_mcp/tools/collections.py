@@ -21,6 +21,7 @@ from bangumi_mcp.models import (
     UserSubjectCollection,
     WriteResult,
 )
+from bangumi_mcp.validation import USERNAME_MAX_LENGTH, USERNAME_PATTERN
 
 from . import DESTRUCTIVE, READ_ONLY, ensure_ok
 
@@ -64,7 +65,12 @@ def register(mcp: MCPServer, client: BangumiClient) -> None:
         ] = "subject",
         username: Annotated[
             str | None,
-            Field(description="Bangumi username; omit for the authenticated user (requires token)"),
+            Field(
+                min_length=1,
+                max_length=USERNAME_MAX_LENGTH,
+                pattern=USERNAME_PATTERN,
+                description="Bangumi username; omit for the authenticated user (requires token)",
+            ),
         ] = None,
         subject_id: Annotated[
             int | None,

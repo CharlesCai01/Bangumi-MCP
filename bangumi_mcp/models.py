@@ -279,6 +279,10 @@ class EpisodeDetail(Episode):
 # users
 # ---------------------------------------------------------------------------
 class User(BangumiModel):
+    # Public profile tools must not pass through private /v0/me fields such as
+    # email, registration time, or timezone that are not declared here.
+    model_config = ConfigDict(extra="ignore", populate_by_name=True)
+
     id: int
     username: str | None = None
     nickname: str | None = None
